@@ -1,0 +1,706 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Database Indexing: B-Trees vs. Hashing</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+    <style>
+        body { font-family: 'Inter', sans-serif; background-color: #f7f9fb; }
+        .container { max-width: 900px; }
+        .section-title { border-left: 4px solid #3b82f6; padding-left: 1rem; }
+        .node-box {
+            display: inline-flex;
+            border: 2px solid #1f2937;
+            border-radius: 0.5rem;
+            padding: 0.5rem 1rem;
+            background-color: #ffffff;
+            font-weight: 600;
+            margin: 0.5rem 0.25rem;
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+            align-items: center;
+            justify-content: center;
+        }
+        .node-key {
+            padding: 0 0.5rem;
+        }
+        .tree-level {
+            display: flex;
+            justify-content: center;
+            margin-bottom: 2rem;
+            flex-wrap: wrap;
+        }
+        /* Updated Tree Node Styles for connector compatibility */
+        #treeVisualization {
+            position: relative; /* Necessary for absolute SVG positioning */
+        }
+        .tree-node {
+            border: 2px solid #1f2937;
+            border-radius: 0.75rem;
+            margin: 0 1rem;
+            padding: 0.5rem;
+            background-color: #e0f2f1; /* Light Teal for Nodes */
+            box-shadow: 0 6px 10px rgba(0, 0, 0, 0.15);
+            min-width: 150px;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            position: relative;
+            z-index: 10; /* Ensure nodes are above SVG lines */
+        }
+        .tree-node-content {
+            display: flex;
+            justify-content: center;
+            gap: 4px;
+            padding: 4px 8px;
+            background-color: white;
+            border-radius: 0.5rem;
+            position: relative;
+            z-index: 20;
+        }
+        .split-highlight {
+            background-color: #fca5a5 !important; /* Red for overflow/splitting */
+            animation: pulse-red 1s ease-in-out 3;
+        }
+        .promoted-highlight {
+            background-color: #93c5fd !important; /* Blue for promoted key */
+            animation: pulse-blue 1s ease-in-out 3;
+        }
+        @keyframes pulse-red {
+            0% { box-shadow: 0 0 0 0 rgba(252, 165, 165, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(252, 165, 165, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(252, 165, 165, 0); }
+        }
+        @keyframes pulse-blue {
+            0% { box-shadow: 0 0 0 0 rgba(147, 197, 253, 0.7); }
+            70% { box-shadow: 0 0 0 10px rgba(147, 197, 253, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(147, 197, 253, 0); }
+        }
+    </style>
+</head>
+<body class="p-4 md:p-8">
+    <div class="container mx-auto bg-white p-6 md:p-10 rounded-xl shadow-2xl">
+
+        <h1 class="text-4xl font-bold mb-8 text-gray-800 border-b pb-4">Database Indexing: B-Trees vs. Hashing</h1>
+
+        <section class="mb-10">
+            <h2 class="text-2xl font-semibold section-title mb-4 text-gray-700">1. Introduction to Database Indexing</h2>
+            <p class="text-gray-600 leading-relaxed">
+                Database indexing is a method used to speed up the retrieval of records from a database table. An index is essentially a data structure that stores the values of a specific column in a highly organized way, along with pointers to the actual data rows.
+            </p>
+            <p class="mt-3 text-gray-600 leading-relaxed">
+                Think of it like the index in the back of a textbook: instead of scanning every page (or every disk block) to find a topic (or a data row), you look up the key (the topic/value) in the index and it directs you immediately to the page number (the disk address). Without an index, the database would have to perform a costly <strong>full table scan</strong> for nearly every query, crippling performance on large tables.
+            </p>
+            <p class="mt-3 text-gray-600 leading-relaxed">
+                The two primary data structures used for indexing are <strong>B-Trees</strong> and <strong>Hash Tables</strong>.
+            </p>
+        </section>
+
+        <section class="mb-10">
+            <h2 class="text-2xl font-semibold section-title mb-4 text-blue-600">2. B-Tree Indexing</h2>
+            <p class="text-gray-600 leading-relaxed">
+                The <strong>B-Tree</strong> is a fundamental self-balancing tree structure used widely in computer science and database systems. Unlike binary trees, nodes in a B-Tree can have more than two children, making the tree "fat" and shallow, which aligns perfectly with how disk storage works.
+            </p>
+
+            <h3 class="text-xl font-semibold mt-6 mb-3 text-gray-700">Structure of a B-Tree</h3>
+            <p class="text-gray-600 leading-relaxed">
+                A B-Tree is a generalization of a binary search tree in which a node can have more than two children. It is optimized for systems that read and write large blocks of data.
+            </p>
+            <ul class="list-disc list-inside ml-4 text-gray-600 space-y-2 mt-4">
+                <li><strong>Distributed Keys:</strong> Unlike a B+ Tree, in a standard B-Tree, keys and data pointers are stored in <strong>both</strong> internal nodes and leaf nodes. If you find your key in an internal node, your search is done immediately.</li>
+                <li><strong>No Duplication:</strong> Keys appear exactly once in the tree. When a key is promoted during a split, it moves up to the parent and is removed from the child.</li>
+                <li><strong>Nodes and Disk Blocks:</strong> Each node is sized to match a disk block (e.g., 4KB). Loading one node involves only <strong>one Disk I/O operation</strong>.</li>
+                <li><strong>High Fanout (Order):</strong> Large nodes lead to a high *fanout* (many children per node), resulting in a very broad and shallow tree. This ensures quick access to any record in just a few disk reads (<code>O(log<sub>b</sub> N)</code>).</li>
+            </ul>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Interactive Visualization: B-Tree Insertion and Splitting</h3>
+            <p class="text-gray-600 leading-relaxed mb-4">
+                This visualization demonstrates a standard <strong>B-Tree</strong> of <strong>Order 4</strong>. This means:
+                <br>• <strong>Max Keys:</strong> 3 per node.
+                <br>• <strong>Overflow:</strong> Occurs when a 4th key is inserted.
+            </p>
+            
+            <!-- Interactive B-Tree Interface -->
+            <div class="bg-gray-100 p-6 rounded-lg shadow-inner mb-8">
+                
+                <!-- Queue Display -->
+                <div class="mb-4">
+                    <span class="text-sm font-bold text-gray-500 uppercase tracking-wide">Upcoming Numbers:</span>
+                    <div id="queueDisplay" class="flex gap-2 mt-2 overflow-x-auto pb-2 font-mono text-sm text-gray-700">
+                        <!-- Populated by JS -->
+                    </div>
+                </div>
+
+                <div class="flex flex-col sm:flex-row gap-3 mb-4 items-center">
+                    <button id="insertButton" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-6 rounded-md transition duration-150 ease-in-out w-full sm:w-auto shadow-md flex items-center justify-center">
+                        <span>Insert Next</span>
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 ml-2" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v2H7a1 1 0 100 2h2v2a1 1 0 102 0v-2h2a1 1 0 100-2h-2V7z" clip-rule="evenodd" /></svg>
+                    </button>
+                    <button id="resetButton" class="bg-white hover:bg-gray-50 text-red-600 border border-red-200 font-bold py-2 px-4 rounded-md transition duration-150 ease-in-out w-full sm:w-auto shadow-sm">
+                        Reset Sequence
+                    </button>
+                </div>
+
+                <div id="treeVisualization" class="min-h-[200px] flex justify-center items-center flex-col p-6 bg-white rounded-md border border-gray-300 shadow-sm relative">
+                    <p class="text-gray-500">Tree is empty. Click "Insert Next" to start.</p>
+                </div>
+                <p id="message" class="mt-4 text-sm font-semibold text-center min-h-[1.5em]"></p>
+            </div>
+            <!-- End Interactive B-Tree Interface -->
+
+             <!-- Explanation Box for Split Logic -->
+             <div class="bg-indigo-50 border-l-4 border-indigo-400 p-5 rounded-md mt-6 shadow-sm">
+                <h4 class="font-bold text-indigo-900 mb-2 text-lg">Deep Dive: Understanding the B-Tree Split Logic</h4>
+                <p class="text-gray-700 mb-3">You might wonder: <em>"When the root node first overflows, why does the chosen key become the parent?"</em></p>
+                
+                <ul class="list-none space-y-3 text-gray-700 text-sm">
+                    <li class="flex items-start">
+                        <span class="font-bold mr-2 text-indigo-600">1. Overflow State:</span>
+                        <span>A node momentarily holds 4 sorted keys (e.g., <code>[26, 52, 70, 89]</code>). This exceeds the maximum capacity of 3.</span>
+                    </li>
+                    <li class="flex items-start">
+                        <span class="font-bold mr-2 text-indigo-600">2. Finding the Split Point:</span>
+                        <span>The algorithm calculates the median key to become the new separator. This index is found using <code>floor(MaxKeys / 2)</code>.
+                        <br>For Order 4 (Max 3 Keys), this is <code>floor(3 / 2) = 1</code>.
+                        <br>For our example list, the key at <strong>Index 1</strong> (the second key, 0-indexed) is <strong>52</strong>.</span>
+                    </li>
+                    <li class="flex items-start">
+                        <span class="font-bold mr-2 text-indigo-600">3. Promotion & Separation:</span>
+                        <span>
+                            • <strong>The key at the split index (e.g., 52)</strong> is promoted to the Parent Node (Separator).<br>
+                            • <strong>Left Child</strong> receives keys before the split index (e.g., <code>[26]</code>).<br>
+                            • <strong>Right Child</strong> receives keys <strong>after</strong> the split index (e.g., <code>[70, 89]</code>).<br>
+                            • <strong>Crucial B-Tree Rule:</strong> The promoted key (52) is <strong>removed</strong> from the child level. It now exists only in the parent.
+                        </span>
+                    </li>
+                </ul>
+            </div>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Maintaining Balance: The Self-Balancing Process (Conceptual)</h3>
+            <p class="text-gray-600 leading-relaxed">
+                The <strong>self-balancing</strong> property ensures the maximum depth of the tree never increases disproportionately to the data volume, thereby guaranteeing the consistent, fast <code>O(log<sub>b</sub> N)</code> search time. This is achieved through strict rules governing node capacity and minimum occupancy.
+            </p>
+            
+            <div class="bg-blue-50 border-l-4 border-blue-400 p-4 mt-6 rounded-md">
+                <p class="font-bold text-blue-800 mb-2">Node Insertion and Splitting (Overflow)</p>
+                <p class="text-gray-700 text-sm">When a new key is inserted and causes a node to exceed its maximum capacity (<strong>overflow</strong>), the node is split into two balanced nodes. The median key is <strong>promoted</strong> to the parent node, where it serves as a <strong>separator key</strong> to accurately route subsequent searches. This operation ensures the tree grows wider rather than deeper, maintaining balance.</p>
+            </div>
+            
+            <div class="bg-red-50 border-l-4 border-red-400 p-4 mt-6 rounded-md">
+                <p class="font-bold text-red-800 mb-2">Node Deletion, Borrowing, and Merging (Underflow)</p>
+                <p class="text-gray-700 text-sm">When a key is deleted and the node's occupancy falls below the minimum required capacity (<strong>underflow</strong>), the system first attempts to redistribute keys by <strong>borrowing</strong> a key from an adjacent sibling. If borrowing is not possible, the underflowed node is <strong>merged</strong> with a sibling, and the associated separator key from the parent node is pulled down to join the newly merged node. This ensures the tree adheres to the minimum occupancy constraint.</p>
+            </div>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Advantages and Operations</h3>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200 shadow-md rounded-lg">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Operation</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">B-Tree Performance</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Key Advantage</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Search/Lookup (Exact Match)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(log<sub>b</sub> N)</code></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Highly efficient for large datasets, minimizing disk I/O.</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Range Queries (e.g., `WHERE > 50000`)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Fast</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Requires traversal of the tree structure (in-order traversal).</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Inserts/Deletes</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(log<sub>b</sub> N)</code></td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Self-balancing mechanism ensures consistent, high performance over time.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+            
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">When to Use B-Trees</h3>
+            <ul class="list-disc list-inside ml-4 text-gray-600 space-y-2 mt-4">
+                <li><strong>Disk I/O is the bottleneck:</strong> Their shallow structure minimizes disk reads.</li>
+                <li><strong>Exact match queries are critical:</strong> Since data can be in internal nodes, frequent keys can be accessed faster than in B+ Trees (which always go to leaves).</li>
+                <li><strong>Data volatility is high:</strong> They handle insertions and deletions gracefully while maintaining order.</li>
+            </ul>
+        </section>
+
+        <section class="mb-10">
+            <h2 class="text-2xl font-semibold section-title mb-4 text-gray-700">3. Hashing Indexing (Detailed Explanation)</h2>
+            <p class="text-gray-600 leading-relaxed">
+                Hashing involves using a hash function to compute a location (or "bucket") for a given key, allowing for extremely fast lookups, often achieving <code>O(1)</code> performance in the average case.
+            </p>
+
+            <h3 class="text-xl font-semibold mt-6 mb-3 text-gray-700">Structure of a Hash Index</h3>
+            <p class="text-gray-600 leading-relaxed">
+                A Hash Index consists of a collection of <strong>buckets</strong>. A hash function converts the search key (e.g., a primary key value) into a bucket address. The bucket then stores the keys and their corresponding data pointers (Record IDs or RIDs).
+            </p>
+            <ul class="list-disc list-inside ml-4 text-gray-600 space-y-2 mt-4">
+                <li><strong>Hash Function: The Core:</strong> The function takes the index key as input and outputs a fixed-size integer, which corresponds to a bucket address. A robust hash function is critical for performance, ensuring uniform distribution of keys and minimizing collisions.</li>
+                <li><strong>Buckets:</strong> These are the physical storage units (often disk blocks) that hold the actual index entries.</li>
+                <li><strong>Collision Handling:</strong> Since different keys can produce the same hash value (a collision), the system must have a strategy to manage the overflow.
+                    <ul class="list-disc list-inside ml-6 mt-1 space-y-1">
+                        <li><strong>Chaining:</strong> Each bucket stores a pointer to a linked list containing all key-pointer pairs that hashed to that bucket.</li>
+                        <li><strong>Open Addressing (Linear Probing):</strong> If a target bucket is full, the system sequentially searches for the next available empty bucket.</li>
+                    </ul>
+                </li>
+            </ul>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Types of Hashing (Handling Database Growth)</h3>
+            <ul class="list-disc list-inside ml-4 text-gray-600 space-y-2 mt-4">
+                <li><strong>Static Hashing:</strong> The number of buckets is fixed. If the database grows significantly, performance degrades severely due to an increased number of collisions (long chains/probes), increasing the time complexity toward <code>O(N)</code> in the worst case.</li>
+                <li><strong>Dynamic Hashing:</strong> These advanced methods allow the index to grow or shrink gracefully as data volume changes, maintaining the high performance (low collision rate). Examples include <strong>Extendible Hashing</strong> and <strong>Linear Hashing</strong>. Both methods ensure the <code>O(1)</code> average time complexity is maintained despite dynamic changes.</li>
+            </ul>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Advantages and Operations</h3>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200 shadow-md rounded-lg">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Operation</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Hashing Performance</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Key Advantage</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Search/Lookup (Exact Match)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(1)</code> (Average Case)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Extremely fast—ideally requiring only one calculation and one disk read.</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Range Queries</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(N)</code> (Full Scan)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Major Disadvantage: Hash function scatters keys randomly, eliminating order.</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Inserts/Deletes</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(1)</code> (Average Case)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Fast, as the location is calculated directly.</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <section class="mb-10">
+            <h2 class="text-2xl font-semibold section-title mb-4 text-gray-700">4. Comparison and Use Cases Summary</h2>
+            <p class="text-gray-600 leading-relaxed">
+                The choice between B-Trees and Hashing often comes down to the required query types.
+            </p>
+            <div class="overflow-x-auto">
+                <table class="min-w-full divide-y divide-gray-200 shadow-md rounded-lg mt-4">
+                    <thead class="bg-gray-50">
+                        <tr>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Feature</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">B-Tree</th>
+                            <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Hashing</th>
+                        </tr>
+                    </thead>
+                    <tbody class="bg-white divide-y divide-gray-200">
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Time Complexity</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(log<sub>b</sub> N)</code> (Very Fast on Disk)</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500"><code>O(1)</code> (Instant on Average)</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Range Queries</td>
+                            <td class="px-6 py-4 text-sm text-gray-500">Good (requires tree traversal).</td>
+                            <td class="px-6 py-4 text-sm text-gray-500">Inefficient (requires scanning every bucket, degrading performance).</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Data Order</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Keys are stored in sorted order.</td>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm text-gray-500">Keys are stored randomly (based on hash).</td>
+                        </tr>
+                        <tr>
+                            <td class="px-6 py-4 whitespace-nowrap text-sm font-medium text-gray-900">Common Use Case</td>
+                            <td class="px-6 py-4 text-sm text-gray-500">General-purpose indexing (SQL databases) due to range query efficiency.</td>
+                            <td class="px-6 py-4 text-sm text-gray-500">Specialized primary key lookups where order is irrelevant (e.g., in-memory caches).</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <h3 class="text-xl font-semibold mt-8 mb-3 text-gray-700">Key Takeaway</h3>
+            <p class="text-gray-600 leading-relaxed">
+                In the vast majority of database scenarios, <strong>B-Trees are the preferred and default indexing structure</strong>. This is because their ability to efficiently handle range queries, combined with their robust optimization for minimizing disk access, makes them the superior general-purpose indexing structure. Hashing, while theoretically faster for pure exact-match lookups, is reserved for niche, highly specific applications where order is completely irrelevant.
+            </p>
+        </section>
+
+        <section class="mb-6 border-t pt-6">
+            <h2 class="text-2xl font-semibold section-title mb-4 text-gray-700">5. References and Further Reading</h2>
+            <p class="text-gray-600 leading-relaxed">
+                This lesson is based on foundational concepts in Computer Science, specifically in the areas of Database Management Systems and Data Structures & Algorithms. For further study, consider the following general resources:
+            </p>
+            <ul class="list-disc list-inside ml-4 text-gray-600 space-y-2 mt-4">
+                <li><strong>Database Management Systems (Textbook):</strong> *Database Management Systems* by Raghu Ramakrishnan and Johannes Gehrke.</li>
+                <li><strong>Database System Concepts (Textbook):</strong> *Database System Concepts* by Abraham Silberschatz, Henry F. Korth, and S. Sudarshan.</li>
+                <li><strong>Data Structures and Algorithms:</strong> Any standard textbook on Data Structures will cover Hash Tables and B-Trees (e.g., *Introduction to Algorithms* by Thomas H. Cormen et al., or *Algorithms* by Robert Sedgewick and Kevin Wayne).</li>
+                <li><strong>Database Documentation:</strong> Official documentation for popular database systems (e.g., MySQL's InnoDB engine, PostgreSQL) often includes detailed, real-world explanations of their specific B-Tree (B+ Tree) implementations.</li>
+            </ul>
+        </section>
+
+    </div>
+
+    <script>
+        // B-Tree Visualization Logic
+        const ORDER = 4; // Max children = 4, Max keys = 3
+        const MAX_KEYS = ORDER - 1;
+
+        // Sequence of numbers to be inserted (increased to 15 numbers)
+        const INITIAL_SEQUENCE = [26, 52, 70, 89, 15, 40, 60, 95, 10, 30, 75, 85, 90, 100, 5];
+        let remainingSequence = [...INITIAL_SEQUENCE];
+
+        let tree = null;
+        const treeVisualization = document.getElementById('treeVisualization');
+        const insertButton = document.getElementById('insertButton');
+        const resetButton = document.getElementById('resetButton');
+        const messageBox = document.getElementById('message');
+        const queueDisplay = document.getElementById('queueDisplay');
+
+        class BTreeNode {
+            constructor(isLeaf = true) {
+                this.keys = []; // Sorted array of keys
+                this.children = []; // Array of BTreeNode objects (only if not a leaf)
+                this.isLeaf = isLeaf;
+            }
+        }
+
+        // --- Core B-Tree Logic ---
+
+        function findInsertionNode(node, key) {
+            if (node.isLeaf) {
+                return node;
+            }
+
+            let i = 0;
+            while (i < node.keys.length && key >= node.keys[i]) {
+                i++;
+            }
+            return findInsertionNode(node.children[i], key);
+        }
+
+        function splitChild(parent, node, keyToPromote) {
+            messageBox.textContent = `SPLIT: Node with keys [${node.keys.join(', ')}] split. Key ${keyToPromote} promoted to parent.`;
+            messageBox.className = 'mt-4 text-sm font-semibold text-center text-red-600 min-h-[1.5em]';
+
+            const newNode = new BTreeNode(node.isLeaf);
+            const midIndex = Math.floor(MAX_KEYS / 2);
+            
+            // The key that moves up to the parent (separator)
+            let separatorKey;
+            
+            // Standard B-Tree Logic: Promote and Remove
+            // This is cleaner for visualization than B+ Tree (where leaf keys are duplicated).
+            separatorKey = node.keys[midIndex];
+            newNode.keys = node.keys.slice(midIndex + 1); // Get keys AFTER the separator
+            node.keys = node.keys.slice(0, midIndex);     // Get keys BEFORE the separator
+            
+            if (!node.isLeaf) {
+                // If it's an internal node, we must also split the children
+                newNode.children = node.children.slice(midIndex + 1);
+                node.children = node.children.slice(0, midIndex + 1);
+            }
+
+            // 1. Insert separator key into parent
+            let i = 0;
+            while (i < parent.keys.length && separatorKey > parent.keys[i]) {
+                i++;
+            }
+            parent.keys.splice(i, 0, separatorKey);
+
+            // 2. Adjust parent's children pointers
+            // The new node replaces the old node's spot in the children array, and the new node is added next to it.
+            parent.children.splice(i + 1, 0, newNode);
+        }
+
+        function insertNonFull(node, key) {
+            let i = node.keys.length - 1;
+            node.keys.push(null); // Create space for the new key
+
+            while (i >= 0 && key < node.keys[i]) {
+                node.keys[i + 1] = node.keys[i];
+                i--;
+            }
+            node.keys[i + 1] = key;
+        }
+
+        function insertKey(key) {
+            messageBox.className = 'mt-4 text-sm font-semibold text-center text-green-600 min-h-[1.5em]';
+
+            if (tree === null) {
+                tree = new BTreeNode();
+                tree.keys.push(key);
+                messageBox.textContent = `Tree created. Inserted key ${key}.`;
+                renderTree();
+                updateQueueDisplay();
+                return;
+            }
+
+            let currentNode = tree;
+            let path = [currentNode];
+
+            // 1. Find the leaf node where the key should go
+            let leaf = findInsertionNode(currentNode, key);
+            
+            if (leaf.keys.includes(key)) {
+                messageBox.textContent = `Key ${key} already exists.`;
+                messageBox.className = 'mt-4 text-sm font-semibold text-center text-amber-600 min-h-[1.5em]';
+                updateQueueDisplay();
+                return;
+            }
+
+            // Temporarily insert the key into the leaf (sorted)
+            leaf.keys.splice(leaf.keys.findIndex(k => k > key) === -1 ? leaf.keys.length : leaf.keys.findIndex(k => k > key), 0, key);
+            
+            messageBox.textContent = `Inserted key ${key}.`;
+
+            // 2. Handle splits, bubbling up
+            let nodeToSplit = leaf;
+
+            while (nodeToSplit && nodeToSplit.keys.length > MAX_KEYS) {
+                if (nodeToSplit === tree) {
+                    // Root split
+                    const newRoot = new BTreeNode(false);
+                    newRoot.children.push(tree);
+                    tree = newRoot;
+                    
+                    // The split function will promote the median key and adjust pointers
+                    splitChild(tree, nodeToSplit, nodeToSplit.keys[Math.floor(MAX_KEYS / 2)]);
+                    break; 
+
+                } else {
+                    // Internal or leaf node split
+                    
+                    // Find parent
+                    let parent = null;
+                    function findParent(current, target) {
+                        if (current.children.includes(target)) {
+                            return current;
+                        }
+                        for (const child of current.children) {
+                            if (child.children && child.children.length > 0) {
+                                const result = findParent(child, target);
+                                if (result) return result;
+                            }
+                        }
+                        return null;
+                    }
+
+                    parent = findParent(tree, nodeToSplit);
+
+                    if (!parent) {
+                        console.error("Parent not found during split.");
+                        break;
+                    }
+
+                    // Split the node, promoting the key to the parent
+                    splitChild(parent, nodeToSplit, nodeToSplit.keys[Math.floor(MAX_KEYS / 2)]);
+                    
+                    // Move up to check if parent now needs to split
+                    nodeToSplit = parent;
+                }
+            }
+
+            renderTree();
+            updateQueueDisplay();
+        }
+
+        // --- Drawing Connections (Lines) Logic ---
+        function drawConnections() {
+            // Remove existing SVG if any
+            const existingSvg = treeVisualization.querySelector('svg');
+            if (existingSvg) existingSvg.remove();
+
+            const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            svg.style.position = 'absolute';
+            svg.style.top = '0';
+            svg.style.left = '0';
+            svg.style.width = '100%';
+            svg.style.height = '100%';
+            svg.style.pointerEvents = 'none'; // Allow clicks to pass through
+            svg.style.zIndex = '0'; // Behind nodes
+
+            treeVisualization.appendChild(svg);
+
+            const rootNode = treeVisualization.querySelector('.tree-node');
+            if (!rootNode) return; // Empty tree
+
+            // Helper function to recursively find connections in DOM
+            function connectElements(parentDiv) {
+                // Find the direct children container. 
+                // Based on buildHtml: nodeDiv -> contentDiv, nodeDiv -> childrenContainer (div.flex)
+                
+                // Get the container that holds the child nodes
+                // It is the div with class 'flex' inside the parentDiv, but NOT the one inside nested nodes.
+                // We use :scope > div.flex to get the direct child.
+                const childrenContainer = parentDiv.querySelector(':scope > div.flex');
+                
+                if (!childrenContainer) return; // No children
+
+                const children = childrenContainer.querySelectorAll(':scope > .tree-node');
+                if (children.length === 0) return;
+
+                // Parent coordinates (bottom center of content div)
+                const parentContent = parentDiv.querySelector('.tree-node-content');
+                const pRect = parentContent.getBoundingClientRect();
+                const containerRect = treeVisualization.getBoundingClientRect();
+
+                // Calculate P (x,y) relative to the container
+                const pX = pRect.left + pRect.width / 2 - containerRect.left;
+                const pY = pRect.bottom - containerRect.top;
+
+                children.forEach(child => {
+                    const childContent = child.querySelector('.tree-node-content');
+                    const cRect = childContent.getBoundingClientRect();
+                    
+                    // Child coordinates (top center)
+                    const cX = cRect.left + cRect.width / 2 - containerRect.left;
+                    const cY = cRect.top - containerRect.top;
+
+                    const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+                    line.setAttribute('x1', pX);
+                    line.setAttribute('y1', pY);
+                    line.setAttribute('x2', cX);
+                    line.setAttribute('y2', cY);
+                    line.setAttribute('stroke', '#9ca3af'); // tailwind gray-400
+                    line.setAttribute('stroke-width', '2');
+                    svg.appendChild(line);
+
+                    // Recurse
+                    connectElements(child);
+                });
+            }
+
+            connectElements(rootNode);
+        }
+
+        // --- Rendering Logic (DOM) ---
+
+        function updateQueueDisplay() {
+            if (remainingSequence.length === 0) {
+                queueDisplay.innerHTML = '<span class="text-gray-400 italic">No more numbers</span>';
+                insertButton.disabled = true;
+                insertButton.classList.add('opacity-50', 'cursor-not-allowed');
+                insertButton.innerHTML = "Done";
+                return;
+            }
+
+            queueDisplay.innerHTML = '';
+            remainingSequence.forEach((num, index) => {
+                const span = document.createElement('span');
+                span.className = `px-2 py-1 rounded border ${index === 0 ? 'bg-blue-100 border-blue-300 font-bold text-blue-800' : 'bg-gray-50 border-gray-200 text-gray-500'}`;
+                span.textContent = num;
+                queueDisplay.appendChild(span);
+            });
+
+            insertButton.disabled = false;
+            insertButton.classList.remove('opacity-50', 'cursor-not-allowed');
+            insertButton.innerHTML = `<span>Insert Next: <strong>${remainingSequence[0]}</strong></span>`;
+        }
+
+        function renderTree() {
+            treeVisualization.innerHTML = '';
+            if (tree === null) {
+                treeVisualization.innerHTML = '<p class="text-gray-500">Tree is empty. Click "Insert Next" to start.</p>';
+                return;
+            }
+
+            // Recursive function to build the tree structure visually
+            function buildHtml(node, level = 0) {
+                const nodeDiv = document.createElement('div');
+                nodeDiv.className = 'tree-node transition-all duration-500';
+
+                const contentDiv = document.createElement('div');
+                contentDiv.className = 'tree-node-content';
+                
+                node.keys.forEach(key => {
+                    const keySpan = document.createElement('span');
+                    keySpan.className = 'node-key p-1 border-r last:border-r-0 border-gray-200';
+                    keySpan.textContent = key;
+                    contentDiv.appendChild(keySpan);
+                });
+
+                nodeDiv.appendChild(contentDiv);
+
+                if (!node.isLeaf && node.children.length > 0) {
+                    const childrenContainer = document.createElement('div');
+                    childrenContainer.className = 'flex justify-center mt-4';
+                    
+                    node.children.forEach(child => {
+                        const childHtml = buildHtml(child, level + 1);
+                        childrenContainer.appendChild(childHtml);
+                    });
+                    nodeDiv.appendChild(childrenContainer);
+                }
+                
+                // Add a small label
+                const typeLabel = document.createElement('div');
+                typeLabel.className = 'text-xs mt-1 text-gray-500';
+                typeLabel.textContent = node.isLeaf ? 'Leaf' : 'Internal';
+                nodeDiv.appendChild(typeLabel);
+
+                return nodeDiv;
+            }
+
+            try {
+                const treeHtml = buildHtml(tree);
+                treeVisualization.appendChild(treeHtml);
+
+                // Draw lines immediately after rendering structure
+                // Use setTimeout to ensure the browser has calculated layout positions
+                setTimeout(drawConnections, 0);
+
+                // Highlight split/promoted action if message indicates a split
+                if (messageBox.textContent.includes("SPLIT")) {
+                    const allKeys = treeVisualization.querySelectorAll('.node-key');
+                    allKeys.forEach(keySpan => {
+                        setTimeout(() => {
+                            treeVisualization.querySelectorAll('.tree-node').forEach(node => {
+                                node.classList.add('promoted-highlight');
+                                setTimeout(() => node.classList.remove('promoted-highlight'), 1000);
+                            });
+                        }, 100);
+                    });
+                }
+
+            } catch (error) {
+                treeVisualization.innerHTML = `<p class="text-red-600">Error rendering tree: ${error.message}</p>`;
+            }
+        }
+        
+        // --- Event Handlers ---
+
+        insertButton.addEventListener('click', () => {
+            if (remainingSequence.length > 0) {
+                const key = remainingSequence.shift(); // Get next number
+                insertKey(key);
+            }
+        });
+
+        resetButton.addEventListener('click', () => {
+            tree = null;
+            remainingSequence = [...INITIAL_SEQUENCE];
+            messageBox.textContent = "Sequence reset.";
+            messageBox.className = "mt-4 text-sm font-semibold text-center";
+            renderTree();
+            updateQueueDisplay();
+        });
+
+        // Redraw lines on window resize
+        window.addEventListener('resize', () => {
+             if (tree) drawConnections();
+        });
+
+        // Initialize view
+        updateQueueDisplay();
+        renderTree();
+    </script>
+</body>
+</html>
